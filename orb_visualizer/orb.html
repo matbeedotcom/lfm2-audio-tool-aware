@@ -1,0 +1,841 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>assistant · core</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg-0: #02030a;
+    --bg-1: #06112b;
+    --c1: #5dd9ff;          /* primary cyan — driven by [data-state] */
+    --c2: #2a7bff;
+    --c3: #0b1f4a;
+    --c-text: #eaf1ff;
+    --c-text-dim: #6d80a9;
+    --c-grid: rgba(93, 217, 255, 0.04);
+    --transition: 600ms cubic-bezier(.4, 0, .2, 1);
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg-0); }
+  body {
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    color: var(--c-text);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* ── Stage ─────────────────────────────────────────────── */
+  .stage {
+    position: fixed; inset: 0;
+    display: grid;
+    grid-template-columns: 1fr min(380px, 38vw);
+    background:
+      radial-gradient(ellipse 80% 60% at 50% 35%, var(--bg-1) 0%, var(--bg-0) 70%),
+      var(--bg-0);
+  }
+  .stage::before {
+    /* faint grid for technical texture */
+    content: "";
+    position: absolute; inset: 0;
+    background-image:
+      linear-gradient(var(--c-grid) 1px, transparent 1px),
+      linear-gradient(90deg, var(--c-grid) 1px, transparent 1px);
+    background-size: 48px 48px;
+    mask-image: radial-gradient(ellipse 70% 50% at 30% 50%, #000 30%, transparent 75%);
+    pointer-events: none;
+  }
+  .stage::after {
+    /* subtle film grain */
+    content: "";
+    position: absolute; inset: 0;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' seed='3'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 0.06 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+    pointer-events: none;
+    mix-blend-mode: overlay;
+    opacity: 0.4;
+  }
+
+  /* ── Header chrome ─────────────────────────────────────── */
+  .corner {
+    position: absolute;
+    font-size: 10px; letter-spacing: 0.22em; text-transform: uppercase;
+    color: var(--c-text-dim);
+    z-index: 5;
+  }
+  .corner.tl { top: 24px; left: 28px; }
+  .corner.bl { bottom: 24px; left: 28px; color: color-mix(in srgb, var(--c1) 70%, var(--c-text-dim)); }
+  .corner.tr { top: 24px; right: 28px; text-align: right; }
+  .corner b { font-weight: 500; color: var(--c-text); display: block; font-size: 11px; }
+  .corner .dot {
+    display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+    background: var(--c1);
+    margin-right: 8px; vertical-align: middle;
+    box-shadow: 0 0 8px var(--c1);
+    animation: dot-pulse 2s ease-in-out infinite;
+  }
+  @keyframes dot-pulse { 50% { opacity: 0.35; } }
+
+  /* ── Orb container ─────────────────────────────────────── */
+  .orb-wrap {
+    position: relative;
+    display: grid; place-items: center;
+    min-width: 0; min-height: 0;
+  }
+  .orb {
+    position: relative;
+    width: min(520px, 70vmin);
+    aspect-ratio: 1;
+    /* Only filter is CSS-transitioned. Transform is driven per-frame
+       by JS from --audio-amp, so it must NOT be in this transition list
+       — otherwise each level update would smear over 600ms. */
+    transition: filter var(--transition);
+  }
+
+  /* outer atmospheric glow */
+  .halo {
+    position: absolute; inset: -28%;
+    background:
+      radial-gradient(circle at 50% 50%,
+        color-mix(in srgb, var(--c1) 38%, transparent) 0%,
+        color-mix(in srgb, var(--c2) 18%, transparent) 28%,
+        transparent 62%);
+    filter: blur(36px);
+    animation: halo-breathe 4.6s ease-in-out infinite;
+    transition: background var(--transition);
+    will-change: transform, opacity;
+  }
+  @keyframes halo-breathe {
+    0%, 100% { transform: scale(1);    opacity: 0.55; }
+    50%      { transform: scale(1.08); opacity: 0.85; }
+  }
+
+  /* burst layer — visually-only, fires on `blip` event */
+  .burst {
+    position: absolute; inset: 0;
+    border-radius: 50%;
+    pointer-events: none;
+    opacity: 0;
+    background: radial-gradient(circle at 50% 50%,
+      color-mix(in srgb, var(--c1) 80%, white) 0%,
+      color-mix(in srgb, var(--c1) 35%, transparent) 35%,
+      transparent 70%);
+    filter: blur(12px);
+  }
+  .burst.fire { animation: burst-fire 900ms cubic-bezier(.2,.8,.2,1) forwards; }
+  @keyframes burst-fire {
+    0%   { opacity: 0;   transform: scale(0.6); }
+    25%  { opacity: 0.95; transform: scale(1.15); }
+    100% { opacity: 0;   transform: scale(1.55); }
+  }
+
+  /* outer rotating gradient ring */
+  .ring-outer {
+    position: absolute; inset: 4%;
+    border-radius: 50%;
+    background: conic-gradient(from 0deg,
+      transparent 0%,
+      color-mix(in srgb, var(--c1) 95%, white) 10%,
+      transparent 32%,
+      color-mix(in srgb, var(--c2) 90%, transparent) 58%,
+      transparent 82%,
+      color-mix(in srgb, var(--c1) 70%, transparent) 96%,
+      transparent 100%);
+    -webkit-mask: radial-gradient(circle at center, transparent 49.4%, #000 49.7%, #000 50.5%, transparent 50.8%);
+            mask: radial-gradient(circle at center, transparent 49.4%, #000 49.7%, #000 50.5%, transparent 50.8%);
+    animation: spin 12s linear infinite;
+    filter: drop-shadow(0 0 8px color-mix(in srgb, var(--c1) 70%, transparent));
+    transition: filter var(--transition);
+  }
+
+  /* ticks ring (hash marks evoking a chronometer dial) */
+  .ring-ticks {
+    position: absolute; inset: 7%;
+    border-radius: 50%;
+    background:
+      repeating-conic-gradient(from 0deg,
+        color-mix(in srgb, var(--c1) 35%, transparent) 0deg 0.4deg,
+        transparent 0.4deg 6deg);
+    -webkit-mask: radial-gradient(circle at center, transparent 47.5%, #000 48%, #000 50%, transparent 50.5%);
+            mask: radial-gradient(circle at center, transparent 47.5%, #000 48%, #000 50%, transparent 50.5%);
+    animation: spin-rev 80s linear infinite;
+    opacity: 0.65;
+  }
+
+  /* dashed inner ring */
+  .ring-dashed {
+    position: absolute; inset: 11%;
+    border-radius: 50%;
+    border: 1px dashed color-mix(in srgb, var(--c1) 25%, transparent);
+    animation: spin-rev 36s linear infinite;
+  }
+
+  @keyframes spin     { to { transform: rotate(360deg);  } }
+  @keyframes spin-rev { to { transform: rotate(-360deg); } }
+
+  /* sphere body */
+  .sphere {
+    position: absolute; inset: 15%;
+    border-radius: 50%;
+    background:
+      radial-gradient(circle at 32% 28%,
+        color-mix(in srgb, var(--c1) 42%, transparent) 0%,
+        transparent 38%),
+      radial-gradient(circle at 50% 65%,
+        var(--c3) 0%,
+        #03081a 72%);
+    box-shadow:
+      inset 0 0 60px color-mix(in srgb, var(--c1) 22%, transparent),
+      inset 0 0 140px rgba(0, 0, 0, 0.7),
+      inset 0 -40px 80px color-mix(in srgb, var(--c2) 20%, transparent),
+      0 0 60px color-mix(in srgb, var(--c2) 28%, transparent),
+      0 0 140px color-mix(in srgb, var(--c1) 16%, transparent);
+    transition: box-shadow var(--transition), background var(--transition);
+    overflow: hidden;
+  }
+
+  /* specular highlight (glassy top-left gleam) */
+  .spec {
+    position: absolute;
+    top: 6%; left: 14%;
+    width: 42%; height: 28%;
+    border-radius: 50%;
+    background: radial-gradient(ellipse,
+      color-mix(in srgb, var(--c1) 40%, white) 0%,
+      color-mix(in srgb, var(--c1) 18%, transparent) 35%,
+      transparent 75%);
+    filter: blur(18px);
+    opacity: 0.55;
+  }
+
+  /* floating particles inside the sphere */
+  .particles {
+    position: absolute; inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+    border-radius: 50%;
+  }
+  .particle {
+    position: absolute;
+    width: 3px; height: 3px;
+    border-radius: 50%;
+    background: var(--c1);
+    box-shadow: 0 0 6px var(--c1);
+    opacity: 0;
+    animation: drift var(--dur, 6s) ease-in-out infinite;
+    animation-delay: var(--delay, 0s);
+    will-change: transform, opacity;
+  }
+  @keyframes drift {
+    0%   { transform: translate(0, 0) scale(0.4);    opacity: 0; }
+    20%  { opacity: 0.9; }
+    50%  { transform: translate(var(--dx, 0), var(--dy, -30px)) scale(1); }
+    80%  { opacity: 0.7; }
+    100% { transform: translate(calc(var(--dx, 0) * 1.4), calc(var(--dy, -30px) * 1.8)) scale(0.2); opacity: 0; }
+  }
+
+  /* waveform — visible whenever there's audible energy (state OR live) */
+  .waveform {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 220ms ease;
+  }
+  .orb[data-state="listening"]   .waveform,
+  .orb[data-state="responding"]  .waveform,
+  .orb[data-state="tool_ack"]    .waveform,
+  .orb[data-state="tool_result"] .waveform {
+    opacity: 0.9;
+  }
+  .orb.has-audio .waveform { opacity: 0.95; }
+  /* Subtle audio-driven breathe applied to the whole orb. Scale capped
+     at +5% so the layout doesn't shift visibly — the eye still reads
+     it as "the voice has weight". */
+  .orb {
+    transform: scale(calc(1 + var(--audio-amp, 0) * 0.05));
+    will-change: transform;
+  }
+
+  /* center display */
+  .center {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    text-align: center;
+    padding: 0 14%;
+    pointer-events: none;
+  }
+  .center-display {
+    font-family: 'Instrument Serif', 'Times New Roman', serif;
+    font-weight: 400;
+    font-size: clamp(34px, 7.5vmin, 78px);
+    line-height: 1.04;
+    letter-spacing: 0.005em;
+    color: var(--c-text);
+    text-shadow:
+      0 0 14px color-mix(in srgb, var(--c1) 55%, transparent),
+      0 0 32px color-mix(in srgb, var(--c2) 30%, transparent);
+    max-width: 100%;
+    /* long strings auto-shrink via JS; mono class swaps the family */
+    transition: font-size 350ms ease;
+  }
+  .center-display .icon {
+    display: inline-block;
+    margin-right: 0.18em;
+    transform: translateY(-0.05em);
+    filter: drop-shadow(0 0 8px color-mix(in srgb, var(--c1) 60%, transparent));
+  }
+  /* mono fallback for tool-name displays */
+  .center-display.mono {
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-weight: 300;
+    letter-spacing: 0.04em;
+    text-transform: lowercase;
+    font-size: clamp(22px, 4.5vmin, 44px);
+  }
+
+  /* subtext — small italic serif under primary; used for the
+     assistant's spoken ack alongside a structured tool result */
+  .center-subtext {
+    font-family: 'Instrument Serif', 'Times New Roman', serif;
+    font-style: italic;
+    font-weight: 400;
+    font-size: clamp(12px, 1.95vmin, 17px);
+    line-height: 1.4;
+    letter-spacing: 0.005em;
+    color: color-mix(in srgb, var(--c-text) 55%, var(--c-text-dim));
+    margin-top: 10px;
+    max-width: 90%;
+    opacity: 0;
+    transform: translateY(4px);
+    transition: opacity 240ms ease, transform 240ms ease;
+    text-wrap: balance;
+    text-shadow: 0 0 8px color-mix(in srgb, var(--c1) 25%, transparent);
+  }
+  .center-subtext.show {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  .center-subtext::before,
+  .center-subtext::after {
+    content: "“";
+    opacity: 0.5;
+    margin-right: 2px;
+  }
+  .center-subtext::after { content: "”"; margin-right: 0; margin-left: 2px; }
+
+  /* status pill (below center) */
+  .status {
+    position: absolute;
+    bottom: 18%;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 10px;
+    letter-spacing: 0.28em;
+    text-transform: uppercase;
+    color: var(--c-text-dim);
+    padding: 5px 12px 4px;
+    border: 1px solid color-mix(in srgb, var(--c1) 22%, transparent);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--bg-0) 60%, transparent);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    transition:
+      color var(--transition),
+      border-color var(--transition),
+      opacity 280ms ease;
+    white-space: nowrap;
+  }
+  .status::before {
+    content: "";
+    display: inline-block;
+    width: 5px; height: 5px;
+    border-radius: 50%;
+    background: var(--c1);
+    box-shadow: 0 0 6px var(--c1);
+    margin-right: 8px;
+    vertical-align: 1px;
+    animation: dot-pulse 2s ease-in-out infinite;
+  }
+
+  /* morph transitions for center text and status */
+  .morph-out { animation: morph-out 180ms ease forwards; }
+  .morph-in  { animation: morph-in  340ms cubic-bezier(.2,.7,.2,1) forwards; }
+  @keyframes morph-out {
+    to { opacity: 0; transform: translateY(-6px) scale(0.94); filter: blur(4px); }
+  }
+  @keyframes morph-in {
+    from { opacity: 0; transform: translateY(8px)  scale(0.96); filter: blur(6px); }
+    to   { opacity: 1; transform: translateY(0)    scale(1);    filter: blur(0);   }
+  }
+
+  /* ── State color tokens ───────────────────────────────
+     The five canonical states of a voice-assistant turn:
+       waiting     — at-rest, no active conversation
+       listening   — capturing user audio
+       responding  — model is thinking + speaking its reply
+       tool_ack    — assistant speaking ack of a tool call
+       tool_result — narrating the returned tool result
+     Plus `error` for retry/no-blip cases. */
+  .orb[data-state="waiting"]     { --c1: #5dd9ff; --c2: #2a7bff; --c3: #0b1f4a; }
+  .orb[data-state="listening"]   { --c1: #7ee2ff; --c2: #3a8cff; --c3: #0a2255; }
+  .orb[data-state="responding"]  { --c1: #b06bff; --c2: #5e3aff; --c3: #1a0d4a; }
+  .orb[data-state="tool_ack"]    { --c1: #ffb84d; --c2: #ff7b1a; --c3: #3a1700; }
+  .orb[data-state="tool_result"] { --c1: #5dffb0; --c2: #00d97a; --c3: #002a18; }
+  .orb[data-state="error"]       { --c1: #ff6b6b; --c2: #c43a3a; --c3: #2a0808; }
+
+  /* State-specific animation overrides — faster motion on active
+     states, slower on at-rest. */
+  .orb[data-state="listening"]   .halo       { animation-duration: 2.2s; }
+  .orb[data-state="listening"]   .ring-outer { animation-duration: 9s;   }
+  .orb[data-state="responding"]  .halo       { animation-duration: 1.6s; }
+  .orb[data-state="responding"]  .ring-outer { animation-duration: 3.4s; }
+  .orb[data-state="tool_ack"]    .halo       { animation-duration: 1.2s; }
+  .orb[data-state="tool_ack"]    .ring-outer { animation-duration: 1.4s; }
+  .orb[data-state="tool_result"] .ring-outer { animation-duration: 6s;   }
+  .orb[data-state="tool_result"] .halo       { animation-duration: 2.4s; }
+
+  /* ── Transcript panel ───────────────────────────────── */
+  .panel {
+    position: relative;
+    border-left: 1px solid rgba(93, 217, 255, 0.06);
+    background: linear-gradient(180deg,
+      rgba(6, 17, 43, 0.6),
+      rgba(2, 3, 10, 0.85));
+    backdrop-filter: blur(8px);
+    display: flex; flex-direction: column;
+    padding: 64px 24px 28px;
+    min-width: 0;
+  }
+  .panel-header {
+    font-size: 10px; letter-spacing: 0.28em; text-transform: uppercase;
+    color: var(--c-text-dim);
+    margin-bottom: 18px;
+    display: flex; justify-content: space-between; align-items: baseline;
+  }
+  .panel-header b {
+    font-family: 'Instrument Serif', serif;
+    font-weight: 400; font-size: 22px;
+    letter-spacing: 0;
+    color: var(--c-text);
+    text-transform: none;
+  }
+
+  .log {
+    flex: 1;
+    overflow-y: auto;
+    overflow-x: hidden;
+    display: flex; flex-direction: column-reverse;
+    gap: 14px;
+    padding-right: 4px;
+  }
+  .log::-webkit-scrollbar { width: 4px; }
+  .log::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--c1) 25%, transparent);
+    border-radius: 2px;
+  }
+  .log-row {
+    display: grid;
+    grid-template-columns: 50px 1fr;
+    gap: 12px;
+    align-items: baseline;
+    animation: log-in 360ms cubic-bezier(.2,.8,.2,1);
+    opacity: 0.95;
+  }
+  @keyframes log-in {
+    from { opacity: 0; transform: translateY(6px); }
+    to   { opacity: 0.95; transform: translateY(0); }
+  }
+  .log-role {
+    font-size: 9px; letter-spacing: 0.22em; text-transform: uppercase;
+    color: var(--c-text-dim);
+    padding-top: 3px;
+  }
+  .log-role.user      { color: color-mix(in srgb, var(--c1) 60%, #cfe7ff); }
+  .log-role.assistant { color: color-mix(in srgb, var(--c1) 90%, white);   }
+  .log-role.tool      { color: #ffb84d; }
+  .log-role.system    { color: var(--c-text-dim); }
+  .log-text {
+    font-family: 'Instrument Serif', serif;
+    font-size: 17px;
+    line-height: 1.45;
+    color: var(--c-text);
+    word-wrap: break-word;
+  }
+  .log-text.mono {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
+    color: color-mix(in srgb, var(--c-text-dim) 80%, var(--c-text));
+  }
+
+  /* connection state pill at top-right */
+  .conn {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 9px; letter-spacing: 0.22em;
+  }
+  .conn .led {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: #c43a3a; box-shadow: 0 0 6px #c43a3a;
+  }
+  .conn.live .led { background: var(--c1); box-shadow: 0 0 6px var(--c1); }
+
+  /* small-screen graceful */
+  @media (max-width: 720px) {
+    .stage { grid-template-columns: 1fr; grid-template-rows: 1fr 220px; }
+    .panel { padding-top: 28px; }
+    .corner.tr { top: auto; bottom: calc(220px + 12px); right: 14px; }
+  }
+</style>
+</head>
+<body>
+
+<div class="stage">
+
+  <!-- Header chrome -->
+  <div class="corner tl">
+    <span class="dot"></span>assistant core
+  </div>
+  <div class="corner tr">
+    <b>blip dispatch</b>
+    <span class="conn" id="conn"><span class="led"></span><span id="connLabel">connecting</span></span>
+  </div>
+  <div class="corner bl">
+    <span id="stateLabel">waiting</span>
+  </div>
+
+  <!-- ── Orb ─────────────────────────────────────────────── -->
+  <div class="orb-wrap">
+    <div class="orb" id="orb" data-state="waiting">
+      <div class="halo"></div>
+      <div class="burst" id="burst"></div>
+      <div class="ring-outer"></div>
+      <div class="ring-ticks"></div>
+      <div class="ring-dashed"></div>
+      <div class="sphere">
+        <div class="spec"></div>
+        <canvas class="waveform" id="waveform"></canvas>
+        <div class="particles" id="particles"></div>
+        <div class="center">
+          <div class="center-display" id="centerDisplay"></div>
+          <div class="center-subtext" id="centerSubtext"></div>
+        </div>
+      </div>
+      <div class="status" id="status">waiting</div>
+    </div>
+  </div>
+
+  <!-- ── Transcript panel ───────────────────────────────── -->
+  <aside class="panel">
+    <div class="panel-header">
+      <b>transcript</b>
+      <span>live</span>
+    </div>
+    <div class="log" id="log"></div>
+  </aside>
+
+</div>
+
+<script>
+  // ── DOM refs ────────────────────────────────────────────
+  const orb         = document.getElementById('orb');
+  const display     = document.getElementById('centerDisplay');
+  const subtextEl   = document.getElementById('centerSubtext');
+  const status      = document.getElementById('status');
+  const stateLabel  = document.getElementById('stateLabel');
+  const log         = document.getElementById('log');
+  const burstEl     = document.getElementById('burst');
+  const particles   = document.getElementById('particles');
+  const conn        = document.getElementById('conn');
+  const connLabel   = document.getElementById('connLabel');
+  const canvas      = document.getElementById('waveform');
+
+  // ── Particles ───────────────────────────────────────────
+  // Spawn 28 drifting motes inside the sphere. Each gets a
+  // random origin near the bottom and a random upward vector.
+  for (let i = 0; i < 28; i++) {
+    const p = document.createElement('div');
+    p.className = 'particle';
+    const cx = 30 + Math.random() * 40;          // 30%..70%
+    const cy = 60 + Math.random() * 30;          // 60%..90%
+    const dx = (Math.random() - 0.5) * 80;       // px
+    const dy = -40 - Math.random() * 120;        // px (upward)
+    const dur = 4 + Math.random() * 6;
+    const delay = -Math.random() * dur;
+    p.style.left   = cx + '%';
+    p.style.top    = cy + '%';
+    p.style.setProperty('--dx', dx + 'px');
+    p.style.setProperty('--dy', dy + 'px');
+    p.style.setProperty('--dur', dur + 's');
+    p.style.setProperty('--delay', delay + 's');
+    particles.appendChild(p);
+  }
+
+  // ── Waveform (canvas) ───────────────────────────────────
+  // Three-input amplitude model:
+  //
+  //   stateBaseline  ← from `state` (low ambient pulse so the orb is
+  //                    never visually dead even without live audio)
+  //   liveIn/liveOut ← from `level` SSE events (real RMS, lerped)
+  //
+  // Final `amp` = max(baseline, source-appropriate live). Driving via
+  // max() rather than sum keeps quiet passages calm and loud passages
+  // expressive — additive blending blew out the visual.
+  const ctx = canvas.getContext('2d');
+  let amp = 0, phase = 0;
+  let liveIn = 0, liveOut = 0;
+  let targetIn = 0, targetOut = 0;
+  let lastLevelAt = 0;
+  const stateBaselines = {
+    waiting: 0.0, listening: 0.08, responding: 0.06,
+    tool_ack: 0.10, tool_result: 0.08, error: 0.04,
+  };
+  // Source to read live level from given current state.
+  function liveSourceForState(s) {
+    if (s === 'listening') return 'in';
+    return 'out';  // every other audible state reads assistant output
+  }
+  function sizeCanvas() {
+    const r = canvas.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width  = Math.max(1, r.width  * dpr);
+    canvas.height = Math.max(1, r.height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  function drawWave(ts) {
+    // 1) Smooth live levels toward their last-received target. Targets
+    //    decay slowly so the wave settles to baseline if `level` events
+    //    stop arriving (e.g. audio is over).
+    liveIn  += (targetIn  - liveIn ) * 0.32;
+    liveOut += (targetOut - liveOut) * 0.32;
+    // Slow decay (~0.95/frame ≈ 95% per ~17ms) → ~2s tail when audio
+    // stops, smooth glide between 35 Hz server samples.
+    targetIn  *= 0.95;
+    targetOut *= 0.95;
+
+    // 2) Compose final amplitude target.
+    const baseline = stateBaselines[orb.dataset.state] ?? 0;
+    const src      = liveSourceForState(orb.dataset.state);
+    const live     = (src === 'in' ? liveIn : liveOut) * 2.4;  // gain
+    const targetA  = Math.max(baseline, Math.min(1.0, live));
+
+    amp += (targetA - amp) * 0.18;
+    phase += 0.045 + amp * 0.05;
+
+    // 3) Publish to CSS so the orb pulses (--audio-amp drives transform).
+    orb.style.setProperty('--audio-amp', amp.toFixed(3));
+    orb.classList.toggle('has-audio', amp > 0.03);
+
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    ctx.clearRect(0, 0, w, h);
+    if (amp < 0.005) { requestAnimationFrame(drawWave); return; }
+    const mid = h / 2;
+    const R   = Math.min(w, h) / 2 - 4;
+
+    // Draw two phase-shifted sine arcs that span the full sphere width
+    // along its horizontal axis, attenuated by a window so they fade
+    // near the edges (looks contained inside the sphere).
+    const primary = getComputedStyle(orb).getPropertyValue('--c1').trim();
+    const secondary = getComputedStyle(orb).getPropertyValue('--c2').trim();
+    for (let pass = 0; pass < 2; pass++) {
+      ctx.beginPath();
+      const color = pass === 0 ? primary : secondary;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = pass === 0 ? 1.6 : 1.0;
+      ctx.globalAlpha = pass === 0 ? 0.95 : 0.55;
+      ctx.shadowBlur = 12;
+      ctx.shadowColor = color;
+      for (let x = 0; x <= w; x += 2) {
+        const t = (x / w) - 0.5;
+        // window: smooth bell shape, falls to ~0 at sphere edges
+        const r = Math.abs(t) * 2;             // 0..1
+        const win = Math.max(0, 1 - r * r);    // parabolic taper
+        const a = amp * R * 0.5 * win;
+        const y = mid + Math.sin(x * (0.025 + 0.005 * pass) + phase * (1 + pass * 0.6)) * a
+                      + Math.sin(x * 0.012 - phase * 0.8) * a * 0.35;
+        if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    ctx.shadowBlur = 0;
+    requestAnimationFrame(drawWave);
+  }
+  sizeCanvas();
+  window.addEventListener('resize', sizeCanvas);
+  requestAnimationFrame(drawWave);
+
+  // ── Text morph ─────────────────────────────────────────
+  // Hard-cancels in-flight morphs so rapid updates don't stack.
+  // Empty-to-empty skips entirely (the orb often spends seconds in
+  // a no-text state — listening, thinking, speaking — and we don't
+  // want to animate "nothing morphing into nothing" every emit).
+  let morphSeq = 0;
+  let currentHtml = el => (el.innerHTML || '');
+  async function morphText(el, html, { mono = false } = {}) {
+    const prev = el.innerHTML || '';
+    if (prev === '' && (html || '') === '') {
+      el.classList.toggle('mono', mono);
+      return;                              // nothing → nothing: skip
+    }
+    if (prev === html && el.classList.contains('mono') === mono) {
+      return;                              // identical: skip
+    }
+    const me = ++morphSeq;
+    el.classList.remove('morph-in', 'morph-out');
+    void el.offsetWidth;                   // restart animation cleanly
+    // Only fade OUT if there was visible content to fade.
+    if (prev !== '') {
+      el.classList.add('morph-out');
+      await new Promise(r => setTimeout(r, 180));
+      if (me !== morphSeq) return;
+    }
+    el.innerHTML = html || '';
+    el.classList.toggle('mono', mono);
+    el.classList.remove('morph-out');
+    // Only fade IN if we actually have content to show.
+    if ((html || '') !== '') {
+      void el.offsetWidth;
+      el.classList.add('morph-in');
+    }
+    // Auto-shrink: if multi-line tool name or long text, drop a size step.
+    el.style.fontSize = '';
+    if ((html?.length || 0) > 22 && !mono) {
+      el.style.fontSize = 'clamp(20px, 4.5vmin, 40px)';
+    } else if ((html?.length || 0) > 14 && !mono) {
+      el.style.fontSize = 'clamp(28px, 6vmin, 56px)';
+    }
+  }
+
+  async function morphStatus(text) {
+    if (status.textContent === text) return;
+    status.style.opacity = '0';
+    await new Promise(r => setTimeout(r, 180));
+    status.textContent = text;
+    status.style.opacity = '1';
+  }
+
+  // Subtext fades between values without the blur-morph the primary
+  // text uses — it's a quieter UI element and a slide+fade reads better.
+  async function morphSubtext(text) {
+    const cleaned = (text || '').trim();
+    if (cleaned === subtextEl.dataset.current) return;
+    subtextEl.dataset.current = cleaned;
+    if (subtextEl.classList.contains('show')) {
+      subtextEl.classList.remove('show');
+      await new Promise(r => setTimeout(r, 230));
+    }
+    if (!cleaned) {
+      subtextEl.textContent = '';
+      return;
+    }
+    subtextEl.textContent = cleaned;
+    // force reflow before re-adding class so the transform restarts
+    void subtextEl.offsetWidth;
+    subtextEl.classList.add('show');
+  }
+
+  // ── Log ────────────────────────────────────────────────
+  function appendLog(role, text) {
+    const row = document.createElement('div');
+    row.className = 'log-row';
+    const r = document.createElement('div');
+    r.className = `log-role ${role}`;
+    r.textContent = role;
+    const t = document.createElement('div');
+    t.className = 'log-text' + (role === 'tool' || role === 'system' ? ' mono' : '');
+    t.textContent = text;
+    row.append(r, t);
+    // flex-direction:column-reverse → prepend visually appears at top
+    log.prepend(row);
+    while (log.children.length > 18) log.removeChild(log.lastChild);
+  }
+
+  // ── Event handlers ─────────────────────────────────────
+  function escapeHTML(s) {
+    return String(s ?? '').replace(/[&<>"']/g, c => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    }[c]));
+  }
+
+  function applyUpdate(d) {
+    if (d.state) {
+      orb.dataset.state = d.state;
+      stateLabel.textContent = d.state.replace('_', ' ');
+      // (live amplitude is recomputed every frame from baseline + level)
+    }
+    if (d.primary !== undefined || d.icon !== undefined) {
+      const ic   = d.icon ? `<span class="icon">${escapeHTML(d.icon)}</span>` : '';
+      const txt  = d.primary !== undefined ? escapeHTML(d.primary) : '';
+      // Use mono font for tool-call/result displays (technical feel)
+      const mono = orb.dataset.state === 'tool_ack' || orb.dataset.state === 'tool_result';
+      morphText(display, ic + txt, { mono });
+    }
+    if (d.subtext   !== undefined) morphSubtext(d.subtext);
+    if (d.secondary !== undefined) morphStatus(d.secondary);
+    if (d.log)                     appendLog(d.log.role, d.log.text);
+  }
+
+  function fireBurst() {
+    burstEl.classList.remove('fire');
+    void burstEl.offsetWidth;
+    burstEl.classList.add('fire');
+  }
+
+  // ── SSE wiring ─────────────────────────────────────────
+  function connect() {
+    const ev = new EventSource('/events');
+    ev.addEventListener('open', () => {
+      conn.classList.add('live');
+      connLabel.textContent = 'connected';
+    });
+    ev.addEventListener('error', () => {
+      conn.classList.remove('live');
+      connLabel.textContent = 'reconnecting';
+    });
+    ev.addEventListener('update', e => {
+      try { applyUpdate(JSON.parse(e.data)); } catch (_) {}
+    });
+    ev.addEventListener('blip', () => fireBurst());
+    // Live audio level — `v` in [0,1], `s` in {"in","out"}. We just
+    // bump the target; the draw loop handles smoothing + decay.
+    ev.addEventListener('level', e => {
+      try {
+        const d = JSON.parse(e.data);
+        const v = Math.max(0, Math.min(1, +d.v || 0));
+        if (d.s === 'in')  targetIn  = Math.max(targetIn,  v);
+        else               targetOut = Math.max(targetOut, v);
+        lastLevelAt = performance.now();
+      } catch (_) {}
+    });
+    return ev;
+  }
+  connect();
+
+  // ── Dev affordances ─────────────────────────────────────
+  // Keyboard shortcuts for testing the UI without the demo:
+  //   1..7  → cycle through states; SPACE → fire burst
+  const demoStates = [
+    ['waiting',    '',                          'waiting'],
+    ['listening',  '',                          'listening'],
+    ['responding', '',                          'responding'],
+    ['tool_ack',   'weather',                   'calling weather'],
+    ['tool_result','Weather: 72°F, sunny',      'weather returned'],
+    ['error',      'no tool',                   'unavailable'],
+  ];
+  window.addEventListener('keydown', e => {
+    const n = parseInt(e.key, 10);
+    if (n >= 1 && n <= demoStates.length) {
+      const [s, p, sec] = demoStates[n - 1];
+      applyUpdate({ state: s, primary: p, secondary: sec });
+    } else if (e.code === 'Space') {
+      e.preventDefault();
+      fireBurst();
+    }
+  });
+</script>
+</body>
+</html>

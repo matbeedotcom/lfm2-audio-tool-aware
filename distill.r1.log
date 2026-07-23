@@ -1,0 +1,23 @@
+2026-05-21 12:17:41,889 INFO distill_chitchat_targets: loaded 3000 rows from tools/lfm2_tool_aware/train_v3.with_audio.jsonl
+2026-05-21 12:17:41,889 INFO distill_chitchat_targets: cache at tools/lfm2_tool_aware/distill.cache.r1.json (75 entries)
+2026-05-21 12:17:41,890 INFO distill_chitchat_targets: 1077 rows need distillation
+2026-05-21 12:17:41,891 INFO distill_chitchat_targets: loading base model LiquidAI/LFM2.5-Audio-1.5B on cuda
+2026-05-21 12:17:41,961 INFO httpx: HTTP Request: GET https://huggingface.co/api/models/LiquidAI/LFM2.5-Audio-1.5B/revision/main "HTTP/1.1 200 OK"
+Fetching 14 files:   0%|          | 0/14 [00:00<?, ?it/s]Fetching 14 files: 100%|██████████| 14/14 [00:00<00:00, 5712.64it/s]
+2026-05-21 12:17:42,340 INFO root: PADDING: 0
+2026-05-21 12:21:50,958 INFO distill_chitchat_targets: progress: called=25 cached=46 skipped=0
+2026-05-21 12:26:26,461 INFO distill_chitchat_targets: progress: called=50 cached=48 skipped=0
+2026-05-21 12:30:19,823 INFO distill_chitchat_targets: progress: called=75 cached=52 skipped=0
+2026-05-21 12:34:43,749 INFO distill_chitchat_targets: progress: called=100 cached=58 skipped=0
+2026-05-21 12:39:25,251 INFO distill_chitchat_targets: progress: called=125 cached=63 skipped=0
+2026-05-21 12:42:59,367 INFO distill_chitchat_targets: progress: called=150 cached=68 skipped=0
+2026-05-21 12:46:16,842 INFO distill_chitchat_targets: progress: called=175 cached=74 skipped=0
+2026-05-21 12:50:47,393 INFO distill_chitchat_targets: progress: called=200 cached=77 skipped=0
+2026-05-21 12:54:40,340 INFO distill_chitchat_targets: progress: called=225 cached=90 skipped=0
+2026-05-21 12:58:44,939 INFO distill_chitchat_targets: progress: called=250 cached=98 skipped=0
+2026-05-21 13:03:25,707 INFO distill_chitchat_targets: progress: called=275 cached=102 skipped=0
+2026-05-21 13:07:26,000 INFO distill_chitchat_targets: progress: called=300 cached=116 skipped=0
+2026-05-21 13:11:19,573 INFO distill_chitchat_targets: progress: called=325 cached=125 skipped=0
+2026-05-21 13:15:20,677 INFO distill_chitchat_targets: progress: called=350 cached=138 skipped=0
+2026-05-21 13:18:42,828 INFO distill_chitchat_targets: progress: called=375 cached=163 skipped=0
+2026-05-21 13:20:53,345 INFO distill_chitchat_targets: wrote tools/lfm2_tool_aware/train_v3.distilled.r1.jsonl — total=3000 distilled=386 cached=172 skipped=0

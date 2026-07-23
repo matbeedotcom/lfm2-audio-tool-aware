@@ -1,0 +1,8 @@
+# Large eval reference audio (regenerable via the dataset scripts).
+audio/
+
+# Python artifacts
+__pycache__/
+*.pyc
+.cache/
+.DS_Store
